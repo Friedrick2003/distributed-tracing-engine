@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: tracing
+      POSTGRES_PASSWORD: tracing
+      POSTGRES_DB: tracing
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tracing -d tracing"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  collector:
+    build: ./services/collector
+    environment:
+      DATABASE_URL: postgresql://tracing:tracing@postgres:5432/tracing
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api-gateway:
+    build: ./services/api_gateway
+    environment:
+      COLLECTOR_URL: http://collector:8003
+      ORDER_SERVICE_URL: http://order-service:8001
+    ports:
+      - "8000:8000"
+    depends_on:
+      - collector
+      - order-service
+
+  order-service:
+    build: ./services/order_service
+    environment:
+      COLLECTOR_URL: http://collector:8003
+      PAYMENT_SERVICE_URL: http://payment-service:8002
+    ports:
+      - "8001:8001"
+    depends_on:
+      - collector
+      - payment-service
+
+  payment-service:
+    build: ./services/payment_service
+    environment:
+      COLLECTOR_URL: http://collector:8003
+      FAILURE_RATE: "0.2"
+    ports:
+      - "8002:8002"
+    depends_on:
+      - collector
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      # Vite dev server proxies /api -> collector (see vite.config.ts)
+      VITE_PROXY_TARGET: http://collector:8003
+    depends_on:
+      - collector
+
+volumes:
+  pgdata:
